@@ -30,13 +30,9 @@ use Slim::Utils::Log;
 use Slim::Plugin::OPMLBased;
 
 use Plugins::MixCloud::ProtocolHandler;
+use Plugins::MixCloud::Oauth2;
 
-my $CLIENT_ID = "2aB9WjPEAButp4HSxY";
-my $CLIENT_SECRET = "scDXfRbbTyDHHGgDhhSccHpNgYUa7QAW";
-my $token = "";
 my $cache;
-
-use constant TOKEN_CACHE_TTL => 3600; # cache access token for 1 hour
 
 my $prefs = preferences('plugin.mixcloud');
 my $log = Slim::Utils::Log->addLogCategory({
@@ -45,54 +41,7 @@ my $log = Slim::Utils::Log->addLogCategory({
 	'description'  => string('PLUGIN_MIXCLOUD'),
 });
 
-$prefs->init({ apiKey => "", useBuffered => 1, helper_application => 'bundled', helper_application_custom_path => "", hide_exclusive => 1 });
-
-sub getToken {
-	$log->debug('getToken started');
-	my ($callback) = shift;
-	if ($cache->get('token') ne '') {
-		$log->debug('Returning cached access token');
-		$token = $cache->get('token');
-		$callback->({token=>$token});
-		return;
-	}
-	if ($prefs->get('apiKey')) {
-		my $tokenurl = "https://www.mixcloud.com/oauth/access_token?client_id=".$CLIENT_ID."&redirect_uri=https://danielvijge.github.io/lms_mixcloud/app.html&client_secret=".$CLIENT_SECRET."&code=".$prefs->get('apiKey');
-		my $request = HTTP::Request->new( 'GET' => $tokenurl );
-		$request->protocol('HTTP/1.1');	# Force request because, since May 2026, seen destination rejecting HTTP/1.0 which is LMS default
-		my $params->{request} = $request;
-		my %headers;
-		$headers{'Connection'} = 'close';	# BAD BAD force close to try to prevent keep-alive in http/1.1
-		
-		$log->info("Mixcloud OAuth call to ".$tokenurl);
-
-		Slim::Networking::SimpleAsyncHTTP->new(
-				sub {
-					my $http = shift;				
-					my $json = eval { decode_json($http->content) };
-					$log->warn($@) if $@;
-					if ($json->{"access_token"}) {
-						$token = $json->{"access_token"};
-						$log->debug("Access token: ".$token);
-						$cache->set('token', $token, TOKEN_CACHE_TTL);
-					}else{
-						$log->error("Error: Failed to extract access token from response");
-						$log->error("Response received: " . $http->content);
-					}
-					$callback->({token=>$token});
-				},
-				sub {
-					$log->error("Error: $_[1]");
-					$callback->({});
-				},
-				$params
-		)->get($tokenurl, %headers);
-	}else{
-		$log->warn('No authentication, using anonymous browsing. Log in on the settings page');
-		$callback->({});
-	}
-	$log->debug('getToken ended');
-}
+$prefs->init({ useBuffered => 1, helper_application => 'bundled', helper_application_custom_path => "", hide_exclusive => 1 });
 
 sub _provider {
 	$log->debug('_provider started');
@@ -174,7 +123,7 @@ sub tracksHandler {
 		$resource = $params;
 		$params = '';
 		if (substr($resource,0,2) eq 'me') {
-			if ($token ne "") {
+			if (Plugins::MixCloud::Oauth2::isLoggedIn()) {
 				$method = "https";
 				$params = "";
 			}				
@@ -186,11 +135,6 @@ sub tracksHandler {
         $queryUrl = "$method://api.mixcloud.com/$resource/?offset=$index&limit=$quantity" . $params;
 	} else {
 		$queryUrl = "$method://api.mixcloud.com/$resource/?limit=$quantity" . $params;
-	}
-    
-	# Adding the token to the end of each request returns more details
-	if ($token ne '') {
-		$queryUrl .=   "&access_token=" . $token;
 	}
 	
 	_getTracks($client, $searchType, $index, $quantity, $queryUrl, 0, $parser, $callback, $menu, $total);
@@ -205,6 +149,11 @@ sub _getTracks {
 	$request->protocol('HTTP/1.1');	# Force request because, since May 2026, seen destination rejecting HTTP/1.0 which is LMS default
 	my $params->{request} = $request;
 	my %headers;
+
+	if (Plugins::MixCloud::Oauth2::isLoggedIn()) {
+		$headers{'Authorization'} = 'Bearer ' . Plugins::MixCloud::Oauth2::getAccessToken();
+	}
+
 	$headers{'Connection'} = 'close';	# BAD BAD force close to try to prevent keep-alive in http/1.1
 
 	$log->info("Mixcloud API call to ".$queryUrl);
@@ -247,6 +196,9 @@ sub _getTracks {
 		},			
 		sub {
 			$log->error("Error: $_[1]");
+			if ($_[1] eq '401 Unauthorized') {
+				Plugins::MixCloud::Oauth2::removeTokens();
+			}
 			$callback->([ { name => $_[1], type => 'text' } ]);
 		},
 		$params
@@ -466,11 +418,11 @@ sub initPlugin {
 		weight => 10,
 	);
 	
-	# clear the cache when user enters an apiKey
+	# clear the cache when there is a new access token
 	$prefs->setChange(sub {
 		my ($pref, $new, $obj, $old) = @_;
 		$cache->clear;
-	}, 'apiKey');
+	}, 'access_token');
 	
 	if (!$::noweb) {
 		require Plugins::MixCloud::Settings;
@@ -486,12 +438,9 @@ sub initPlugin {
 		mixcloud => 'Plugins::MixCloud::ProtocolHandler'
 	);
 
-	# Warn about possible incompatible version if LMS < 9.2.0
-	# See https://github.com/danielvijge/lms_mixcloud/issues/46
-	# Can be removed after LMS 9.2.0 is released and minTarget is set to 9.2
-	my ($major, $minor, $patch) = split('\.', $main::VERSION);
-	if ($major < 9 or ($major == 9 && $minor < 2)) {
-		$log->error("WARNING: Lyrion Media Server 9.2.0 (builds after 18 June 2026) is required for the Mixcloud plugin to work correctly with authentication. See https://github.com/danielvijge/lms_mixcloud/issues/46 for details");
+	# remove old settings
+	if ($prefs->get('apiKey')) {
+		$prefs->remove('apiKey');
 	}
 
 	$log->debug('initPlugin ended');
@@ -532,25 +481,20 @@ sub toplevel {
 							url  => \&tracksHandler, passthrough => [ { type => 'usersearch',parser => \&_parseUsers } ], }
 				];				
 				$callback->($searchcallbacks);							
-			}, passthrough => [ { type => 'search' } ], }		
+			}, passthrough => [ { type => 'search' } ], },
+
+		{ name => string('PLUGIN_MIXCLOUD_URL'), type => 'search', url  => \&urlHandler }
 	];
 	
-	getToken(
-			 sub{
-				if ($token ne '') {
-					unshift(@$callbacks, 
-						{ name => string('PLUGIN_MIXCLOUD_MYMIXCLOUD'), type => 'link',
-						url  => \&tracksHandler, passthrough => [ { type=>'user', params => 'me/',parser=>\&_parseUser} ] }
-					);
-					
-				}
-				push(@$callbacks, 
-					{ name => string('PLUGIN_MIXCLOUD_URL'), type => 'search', url  => \&urlHandler }
-				);
-				$callback->($callbacks);
-			}
-	);
+	if (Plugins::MixCloud::Oauth2::isLoggedIn()) {
+		unshift(@$callbacks, 
+			{ name => string('PLUGIN_MIXCLOUD_MYMIXCLOUD'), type => 'link',
+			url  => \&tracksHandler, passthrough => [ { type=>'user', params => 'me/',parser=>\&_parseUser} ] }
+		);
+	}
+	
 	$log->debug('toplevel ended');
+	$callback->($callbacks);
 }
 
 1;

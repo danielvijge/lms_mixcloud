@@ -53,10 +53,13 @@ PLUGIN_MIXCLOUD_TAGS
 	EN	Search Tags
 
 PLUGIN_MIXCLOUD_APIKEY
-	EN	Mixcloud API key
+	EN	Mixcloud authorisation code
 
 PLUGIN_MIXCLOUD_APIKEY_DESC
-	EN	Connect to your Mixcloud account to access your own tracks, favorites, and users you are following.
+	EN	Connect to your Mixcloud account to access your own tracks, favorites, and users you are following. Copy the authorisation token and paste it in the field, then save the settings page.
+
+PLUGIN_MIXCLOUD_APIKEY_GET
+	EN	Get your authorisation code by logging in to Mixcloud
 
 PLUGIN_MIXCLOUD_USEBUFFERED
 	EN	Buffer streams in system's temp directory
@@ -117,3 +120,15 @@ PLUGIN_MIXCLOUD_HELPER_APPLICATION_CUSTOM
 
 PLUGIN_MIXCLOUD_HELPER_APPLICATION_CUSTOM_PATH
 	EN	Command/full path
+
+PLUGIN_MIXCLOUD_LOGGED_IN
+	EN	Mixcloud login
+
+PLUGIN_MIXCLOUD_LOGGED_IN_DESC
+	EN	Your Mixcloud username. To log out, select the checkbox and save.
+
+PLUGIN_MIXCLOUD_LOGGED_IN_AS
+	EN	Logged in as
+
+PLUGIN_MIXCLOUD_LOG_OUT
+	EN	Log out
