@@ -1,9 +1,22 @@
 [% PROCESS settings/header.html %]
 
+	[% IF username %]
+
+	[% WRAPPER setting title="PLUGIN_MIXCLOUD_LOGGED_IN" desc="PLUGIN_MIXCLOUD_LOGGED_IN_DESC" %]
+	[% "PLUGIN_MIXCLOUD_LOGGED_IN_AS" | string %] [% username %]<br/>
+		<input type="checkbox" class="stdedit" name="logout" />[% "PLUGIN_MIXCLOUD_LOG_OUT" | string %]
+	[% END %]
+
+	[% ELSE %]
+
 	[% WRAPPER setting title="PLUGIN_MIXCLOUD_APIKEY" desc="PLUGIN_MIXCLOUD_APIKEY_DESC" %]
-		<input type="text" class="stdedit" name="pref_apiKey" value="[% prefs.apiKey %]" size="40" />
+		<input type="text" class="stdedit" name="code" size="40" />
+	[% IF login_error %]
+		<div style="color: #ff0000; font-weight: bold;">[% login_error %]</div>
+	[% END %]
 		<br/>
-		<a target="_blank" href="https://danielvijge.github.io/lms_mixcloud/app.html">Get your apiKey for Mixcloud at mixcloud.com</a>
+		<a target="_blank" href="https://danielvijge.github.io/lms_mixcloud/app.html">[% "PLUGIN_MIXCLOUD_APIKEY_GET" | string %]</a>
+	[% END %]
 	[% END %]
 
 	[% IF prefs.exists('pref_useBuffered') %]
