@@ -154,11 +154,6 @@ sub getNextTrack {
 			return $successCb->() unless $meta;
 
 			$song->streamUrl($meta->{'url'});
-			# See comments regarding bitrate and type in makeCacheItem.
-			Slim::Music::Info::setBitrate( $song->track, $meta->{'bitrate'} );
-			Slim::Music::Info::setContentType( $song->track, $meta->{'type' });
-			Slim::Control::Request::notifyFromArray( $client, [ 'newmetadata' ] );
-
 			$successCb->();
 		}
 	);
@@ -236,8 +231,8 @@ sub _fetchTrackExtra {
 					
 					# need to re-read from cache in case TrackDetails have been updated
 					$meta = $cache->get("mixcloud_item_$id") || {};
-					$meta->{'bitrate'} = $mixcloud_format->{'tbr'} * 1_000;
-					$meta->{'type'} = $mixcloud_format->{'audio_ext'} eq 'mp3' ? 'audio/mpeg' : 'audio/aac';
+					$meta->{'bitrate'} = sprintf("%.0f", $mixcloud_format->{'tbr'}).'kbps';
+					$meta->{'type'} = ($mixcloud_format->{'audio_ext'} eq 'mp3' ? 'MP3' : 'AAC').' (Mixcloud)';
 					$meta->{'url'} = $mixcloud_stream_url;
 					$cache->set("mixcloud_item_extra_$id", $meta, META_CACHE_TTL);
 					$meta->{'album'} = 'Mixcloud';
@@ -272,12 +267,14 @@ sub getMetadataFor {
 	
 	my $id = getId($url);
 	my $item = $cache->get("mixcloud_item_$id");
+	my $meta = $cache->get("mixcloud_item_extra_$id") || {};
 	
 	# this is ugly... for whatever reason the EN/Classic skins can't handle tracks with an items element
 	if ($args ne 'forceCurrent' && ($args->{params} && $args->{params}->{isWeb} && preferences('server')->get('skin')=~ /Classic|EN/i)) {
 		delete @$item{'items'};
 	} 
 	
+	return $meta if $meta && $meta->{'play'};
 	return $item if $item && $item->{'play'};
 	
 	if (!$client->pluginData('fetchingMeta')) {
