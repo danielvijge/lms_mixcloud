@@ -3,14 +3,14 @@
     <title lang="EN">Mixcloud Plugin</title>
   </details>
   <plugins>
-    <plugin name="MixCloud" version="0.13.6-dev" minTarget="8.2" maxTarget="*" target="unix">
+    <plugin name="MixCloud" version="0.14" minTarget="8.2" maxTarget="*" target="unix">
       <title lang="EN">Mixcloud</title>
       <desc lang="EN">Play music from Mixcloud</desc>
       <category>musicservices</category>
       <icon>https://raw.githubusercontent.com/danielvijge/lms_mixcloud/master/HTML/EN/plugins/MixCloud/html/images/icon.png</icon>
-      <url>https://danielvijge.github.io/lms_mixcloud/dev-builds/lms_mixcloud-0.13.6-dev-linux.zip</url>
+      <url>https://github.com/danielvijge/lms_mixcloud/releases/download/0.14/lms_mixcloud-0.14-linux.zip</url>
       <link>https://github.com/danielvijge/lms_mixcloud</link>
-      <sha>0ebc3ee7bb878e60b0ca5bbb94b4d04dfd1a4d21</sha>
+      <sha>28600cdabf224eb9d8d338586f61aa1ac120e65c</sha>
       <creator>Christian Mueller, Daniel Vijge, KwarkLabs</creator>
     </plugin>
   </plugins>
