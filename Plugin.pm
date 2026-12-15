@@ -34,6 +34,8 @@ use Plugins::MixCloud::Oauth2;
 
 my $cache;
 
+use constant CLOUDCAST_OFFSET_TTL => 30 * 60;
+
 my $prefs = preferences('plugin.mixcloud');
 my $log = Slim::Utils::Log->addLogCategory({
 	'category'     => 'plugin.mixcloud',
@@ -130,6 +132,28 @@ sub tracksHandler {
 		}		
 	}
 	
+	if ($searchType eq 'cloudcasts' && $passDict->{'total'}) {
+		my $url = "$method://api.mixcloud.com/$resource/";
+		my $total = $passDict->{'total'};
+		my $hide = $prefs->get('hide_exclusive');
+		if ($index >= $total) {
+			return $callback->({ items => [], offset => $index, total => $total });
+		}
+
+		# Hidden tracks shift API offsets. Count only the visible tracks
+		# between the nearest known page boundary and the requested index.
+		my $key = "cloudcast_offsets:$resource:$total";
+		my ($offset, $skip) = ($index, 0);
+		if ($hide && $index) {
+			my $offsets = $cache->get($key) || {};
+			my $start = max(0, grep { $_ <= $index } keys %$offsets);
+			$offset = $offsets->{$start} || 0;
+			$skip = $index - $start;
+		}
+		return _getCloudcasts($client, $callback, $url, $index, $quantity, $total,
+			$hide, $key, $offset, $skip, $menu);
+	}
+
 	my $queryUrl;
 	if ($quantity == 1) {
         $queryUrl = "$method://api.mixcloud.com/$resource/?offset=$index&limit=$quantity" . $params;
@@ -141,13 +165,86 @@ sub tracksHandler {
 	$log->debug('tracksHandler ended');
 }
 		
+sub _getCloudcasts {
+	my ($client, $callback, $url, $index, $quantity, $total, $hide, $key, $offset, $skip, $menu) = @_;
+
+	my $limit = min(100, $skip + $quantity - @$menu);
+	_requestTracks("$url?offset=$offset&limit=$limit", $callback, sub {
+		my $json = shift;
+		my $data = $json->{'data'} || [];
+		$offset += @$data;
+
+		my @visible = grep { !$hide || !$_->{'is_exclusive'} } @$data;
+		my $discard = min($skip, scalar @visible);
+		splice(@visible, 0, $discard);
+		$skip -= $discard;
+		_parseTracks($client, { data => \@visible }, $menu);
+
+		my $more = @$data && $json->{'paging'}->{'next'};
+		my $end = $index - $skip + @$menu;
+		if ($hide && $more) {
+			my $offsets = $cache->get($key) || {};
+			$offsets->{$end} = $offset;
+			$cache->set($key, $offsets, CLOUDCAST_OFFSET_TTL);
+		}
+		if ($more && @$menu < $quantity) {
+			return _getCloudcasts($client, $callback, $url, $index, $quantity, $total,
+				$hide, $key, $offset, $skip, $menu);
+		}
+
+		# The profile count includes exclusives. Discount those seen so far.
+		$callback->({
+			items => $menu,
+			offset => $index,
+			total => $more ? $end + max(1, $total - $offset) : $end,
+		});
+	});
+}
+
 sub _getTracks {
 	$log->debug('_getTracks started');
 	my ($client, $searchType, $index, $quantity, $queryUrl, $cursor, $parser, $callback, $menu, $total) = @_;
 	
+	_requestTracks($queryUrl, $callback, sub {
+		my $json = shift;
+		my $nextPage = $json->{'paging'}->{'next'} || '';
+		$log->debug('_getTracks next page: ' . $nextPage);
+
+		$parser->($client, $json, $menu, $searchType);
+
+		if ($total eq '') {
+			# This limits search results to 400
+			$total = 400;
+		} elsif ($searchType =~ /^categories/) {
+			$total = @$menu;
+		} elsif (scalar @$menu <= $quantity ) {
+			$total = $index + @$menu;
+			$log->debug("short page, truncate total to $total");
+		}
+
+		$log->debug("this page: " . scalar @$menu . " total: $total" . " quantity: " . $quantity);
+
+		# Unless fetching just one track then we need to recursively call _getTracks to calculate the total number.
+		if ((($total >= $quantity || $total % $quantity != 0) && $nextPage eq '') || $quantity == 1 || scalar @$menu >= $total) {
+			if ($searchType eq 'user') {
+				$callback->($menu);
+			}else{
+				_callbackTracks($menu, $index, $quantity, $callback);
+			}
+		} else {
+			$cursor = $total + 1;
+			_getTracks($client, $searchType, $index, $quantity, $nextPage, $cursor, $parser, $callback, $menu, $total);
+		}
+	});
+	$log->debug('_getTracks ended');
+}
+
+sub _requestTracks {
+	my ($queryUrl, $callback, $success) = @_;
+
 	my $request = HTTP::Request->new( 'GET' => $queryUrl );
 	$request->protocol('HTTP/1.1');	# Force request because, since May 2026, seen destination rejecting HTTP/1.0 which is LMS default
-	my $params->{request} = $request;
+	my $params = { request => $request };
 	my %headers;
 
 	if (Plugins::MixCloud::Oauth2::isLoggedIn()) {
@@ -159,41 +256,12 @@ sub _getTracks {
 	$log->info("Mixcloud API call to ".$queryUrl);
 
 	Slim::Networking::SimpleAsyncHTTP->new(
-		
 		sub {
-			my $http = shift;				
+			my $http = shift;
 			my $json = eval { decode_json($http->content) };
 			$log->warn($@) if $@;
-			
-			my $nextPage = $json->{'paging'}->{'next'} || '';
-			$log->debug('_getTracks next page: ' . $nextPage);
-
-			$parser->($client, $json, $menu, $searchType);
-
-			if ($total eq '') {
-				# This limits search results to 400
-				$total = 400;
-			} elsif ($searchType =~ /^categories/) {
-				$total = @$menu;
-			} elsif (scalar @$menu <= $quantity ) {
-				$total = $index + @$menu;
-				$log->debug("short page, truncate total to $total");
-			}
-			
-			$log->debug("this page: " . scalar @$menu . " total: $total" . " quantity: " . $quantity);
-			
-			# Unless fetching just one track then we need to recursively call _getTracks to calculate the total number.
-			if ((($total >= $quantity || $total % $quantity != 0) && $nextPage eq '') || $quantity == 1 || scalar @$menu >= $total) {
-				if ($searchType eq 'user') {
-					$callback->($menu);
-				}else{
-					_callbackTracks($menu, $index, $quantity, $callback);
-				}
-			} else {
-				$cursor = $total + 1;
-				_getTracks($client, $searchType, $index, $quantity, $nextPage, $cursor, $parser, $callback, $menu, $total);
-			}
-		},			
+			$success->($json);
+		},
 		sub {
 			$log->error("Error: $_[1]");
 			if ($_[1] eq '401 Unauthorized') {
@@ -204,8 +272,6 @@ sub _getTracks {
 		$params
 		
 	)->get($queryUrl, %headers);
-	
-	$log->debug('_getTracks ended');
 }
 
 sub _callbackTracks {
