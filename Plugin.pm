@@ -88,17 +88,6 @@ sub tracksHandler {
 	my $method = "https";
 	my $uid = $passDict->{'uid'} || '';
 	my $resource = "";
-	if ($searchType =~ /^categories/) {
-		# limit on categories API call is not honored.
-		if ($params eq "") {
-			$resource = "categories";
-		}else{
-			# This gets the contents of a category.
-			# Only categories 1 to 40 will be returned regardless of offset and limit parameters.
-			$resource = $params;
-			$params = "";
-		}			
-	}
 	
 	if ($searchType eq 'search') {
 		$resource = "search";
@@ -173,8 +162,6 @@ sub _getTracks {
 			if ($total eq '') {
 				# This limits search results to 400
 				$total = 400;
-			} elsif ($searchType =~ /^categories/) {
-				$total = @$menu;
 			} elsif (scalar @$menu <= $quantity ) {
 				$total = $index + @$menu;
 				$log->debug("short page, truncate total to $total");
@@ -280,32 +267,6 @@ sub urlHandler {
 		
 	$fetch->();
 	$log->debug('urlHandler ended');
-}
-
-sub _parseCategories {
-	$log->debug('_parseCategories started');
-	my ($client, $json, $menu, $searchType) = @_;
-	my $i = 0;
-	my $data = $json->{'data'};
-	# Ensure that categories are sorted by name.
-	$data = [ sort { uc($a->{name}) cmp uc($b->{name}) } @$data ];
-	for my $entry (@$data) {
-		my $format = $entry->{'format'};
-		if ($searchType =~ /$format$/) {
-			my $name = $entry->{'name'};
-			my $slug = $entry->{'slug'};
-			my $url = $entry->{'url'};
-			my $key = substr($entry->{'key'},1)."cloudcasts/";
-	
-			push @$menu, {
-				name => $name,
-				type => 'link',
-				url => \&tracksHandler,
-				passthrough => [ { type => 'categories', params => $key} ]
-			};
-        }        
-	}
-	$log->debug('_parseCategories ended');
 }
 
 sub _parseTags {
@@ -459,14 +420,52 @@ sub toplevel {
 	$log->debug('toplevel started');
 	my ($client, $callback, $args) = @_;
 
+	# Show a quick-entry menu for genres
+	# The Mixcloud API does not provide a way to get popular genres. This is the list of genres (tags) that can be
+	# choosen when uploading a new track.
+	my $genres = {
+		"afrobeats-afropop" => "Afrobeats",
+		"ambient" => "Ambient",
+		"bass-club-music" => "Bass & Club music",
+		"blues" => "Blues",
+		"chillout" => "Chillout",
+		"classical" => "Classical",
+		"country" => "Country",
+		"dancehall" => "Dancehall",
+		"disco" => "Disco",
+		"drum-and-bass" => "Drumm and bass",
+		"dub" => "Dub",
+		"dubstep" => "Dubstep",
+		"edm" => "EDM",
+		"folk" => "Folk",
+		"funk" => "Funk",
+		"garage-ukg" => "Garage (UKG)",
+		"harcore-hard-dance" => "Hardcore / Hard Dance",
+		"hip-hop" => "Hip Hop",
+		"house" => "House",
+		"jazz" => "Jazz",
+		"jungle" => "Jungle",
+		"metal" => "Metal",
+		"pop" => "Pop",
+		"punk" => "Punk",
+		"rb" => "R&B",
+		"reggae" => "Reggae",
+		"reggaeton" => "Reggaeton",
+		"rock" => "Rock",
+		"soul" => "Soul",
+		"techno" => "Techno",
+		"trance" => "Trance",
+	};
+
 	my $callbacks = [
 		
-		{ name => string('PLUGIN_MIXCLOUD_MUSIC') . ' ' . string('PLUGIN_MIXCLOUD_CATEGORIES'), type => 'link',   
-			url  => \&tracksHandler, passthrough => [ {type=>'categories_music', parser => \&_parseCategories } ], },
-				 
-		{ name => string('PLUGIN_MIXCLOUD_TALK') . ' ' . string('PLUGIN_MIXCLOUD_CATEGORIES'), type => 'link',   
-			url  => \&tracksHandler, passthrough => [ {type=>'categories_talk', parser => \&_parseCategories } ], },
-		
+		{ name => string('PLUGIN_MIXCLOUD_GENRES'), 
+			items => [ map {
+			{ name => $genres->{$_}, type => 'link',
+				url  => \&_tagHandler, passthrough => [ { params => 'discover/'.$_.'/'} ], }
+			} sort keys %$genres ]
+		},
+
 		{ name => string('PLUGIN_MIXCLOUD_MYSEARCH'), type => 'link',   
 			url  =>sub{
 				my ($client, $callback, $args) = @_;
