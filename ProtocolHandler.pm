@@ -154,6 +154,7 @@ sub getNextTrack {
 			return $successCb->() unless $meta;
 
 			$song->streamUrl($meta->{'url'});
+			$song->duration($meta->{'duration'}) if $meta->{'duration'};
 			$successCb->();
 		}
 	);
